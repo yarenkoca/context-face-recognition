@@ -1,0 +1,102 @@
+```{r}
+rm(list = ls())
+library(tidyverse)
+library(data.table)
+library(psycho)
+source("utils.R")
+theme_set(theme_minimal())  # set ggplot global theme
+```
+
+```{r read data}
+files <- list.files(path = "../data/raw/", pattern = "csv", full.names = T)
+list_dt <- lapply(files, fread)
+length(list_dt) # 38
+
+d0 <- rbindlist(list_dt, fill=TRUE)
+d0[, .N, subID][N > 162] # check for duplicates
+#71572 did it twice - removed the newer data
+#73450
+#74260
+#74113
+#73816
+#remove dummy 13883
+
+#N = 36!!!!
+```
+
+```{r cleaning}
+# remove slider_start
+d0[, slider_start := NULL]
+
+#do we need to discard anybody?
+#familiarity
+d0[current_part == "manipulation-check", filename]
+
+#technical issues
+d0[current_part == "feedback", filename]
+
+#separate training and testing
+d_training <- d0[task == "Training"]
+d_testing <- d0[task == "Testing"]
+
+```
+
+```{r}
+#separate quant and qualitative
+d_testing_quant <- d_testing[!(grepl("context", response))]
+# r = remember
+# k = know
+# n = new
+d_testing_quant[, .N, .(response)]
+# F = K/(1 - R)
+d_testing_quant[isFoil == 0, .(f_score = sum(response == "k") / (1 - sum(response == "r"))), subID]
+
+# d'
+d_testing_quant[, `:=` (isHit = ifelse(isFoil == 0 & (response == "k" | response == "r"), 1, 0), isFA = ifelse(isFoil == 1 & ((response == "k") | response == "r"), 1, 0), isMiss = ifelse(isFoil == 0 & response == "n", 1, 0), isCR = ifelse(isFoil == 1 & response == "n", 1, 0))]
+
+d_testing_quant[, dprime := dprime(n_hit = sum(isHit), n_fa = sum(isFA), n_miss = sum(isMiss), n_cr = sum(isCR), n_targets = 6, n_distractors = 6, adjusted = TRUE), .(subID, condition)]
+
+d_testing_quant[, `:=` (hit_rate = sum(isHit)/6, fa_rate = sum(isFA)/6), .(subID, condition)]
+```
+
+```{r descriptives}
+d_testing_quant[, .(dprime = mean(dprime), hitrate = mean(hit_rate), farate = mean(fa_rate)), .(condition)]
+```
+TO-DOs:
+- look at whether target distinctiveness predicts dprime etc
+- qualitative data
+```{r}
+d_training[, response := as.numeric(response)]
+glimpse(d_training)
+targ_dist <- d_training[, .(avg_dist = mean(response)), .(subID, target_id, condition)][, .(target_distinctiveness = mean(avg_dist)), .(target_id, condition)]
+setorder(targ_dist, target_distinctiveness)
+targ_dist[, dist_rank := 1:.N]
+
+testing_data <- left_join(d_testing_quant, targ_dist, by = c("target_id", "condition"))
+setorder(testing_data, dist_rank)
+
+distd <- testing_data[, .(dprime = mean(dprime), hitrate = mean(hit_rate), fa = mean(fa_rate)), dist_rank]
+
+ggplot(distd, aes(x = dist_rank, y = dprime)) +
+  geom_point() +
+  labs(title = "Scatterplot of y vs x",
+       x = "X-axis label",
+       y = "Y-axis label") +
+  theme_minimal()  # Optional: use a minimal theme
+
+# no clear effect of distinctiveness
+```
+
+```{r qualitative data}
+d_testing_quant
+d_testing_qual <- d_testing[(grepl("context", response))]
+d_testing_qual[, rkn := d_testing_quant$response]
+
+d_testing_qual[rkn == "r" | rkn == "k", response, .(condition, target_id, subID, isFoil)] |> view()
+```
+
+
+
+
+
+
